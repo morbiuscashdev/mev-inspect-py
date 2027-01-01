@@ -1,3 +1,5 @@
+import logging
+import time
 from typing import List, Tuple
 
 from mev_inspect.arbitrages import _get_shortest_route, get_arbitrages
@@ -226,6 +228,90 @@ def test_get_shortest_route():
 
     assert actual_shortest_route is not None
     _assert_route_tokens_equal(actual_shortest_route, expected_shortest_route)
+
+
+def test_route_search_is_bounded_by_default_max_route_length():
+    # Chain s0 (t0->t1), middles (t1->t2 ... ), end (t_last->t0). Every hop matches.
+    def build_chain(route_length: int) -> Tuple[Swap, List[Swap], Swap]:
+        tokens = [f"0xt{index}" for index in range(route_length)]
+        hops = [
+            create_pool_swap(
+                f"0xpool{index}", tokens[index], tokens[(index + 1) % route_length]
+            )
+            for index in range(route_length)
+        ]
+        return hops[0], hops[1:-1], hops[-1]
+
+    start_swap, middle_swaps, end_swap = build_chain(route_length=10)
+    assert _get_shortest_route(start_swap, [end_swap], middle_swaps) is None
+
+    unbounded_route = _get_shortest_route(
+        start_swap, [end_swap], middle_swaps, max_route_length=None
+    )
+    assert unbounded_route is not None
+    assert len(unbounded_route) == 10
+
+    start_swap, middle_swaps, end_swap = build_chain(route_length=8)
+    bounded_route = _get_shortest_route(start_swap, [end_swap], middle_swaps)
+    assert bounded_route is not None
+    assert len(bounded_route) == 8
+
+
+def test_get_arbitrages_returns_quickly_on_dense_swap_graph(caplog):
+    # The start swap can never close: its end's amount never matches. Without a bound the
+    # route search tries every ordering of the 70 middle swaps and never returns.
+    start_swap = create_pool_swap(
+        "0xpool_start", "0xx", "0xt", from_address="0xbot", to_address="0xpool_user"
+    )
+    unreachable_end_swap = create_pool_swap(
+        "0xpool_end",
+        "0xt",
+        "0xx",
+        token_in_amount=10**18,
+        from_address="0xbot",
+        to_address="0xbot",
+    )
+    middle_swaps = [
+        create_pool_swap(f"0xpool_{index}", "0xt", "0xt") for index in range(70)
+    ]
+    swaps = [start_swap, unreachable_end_swap] + middle_swaps
+    for swap in swaps:
+        swap.transaction_hash = "0xdense"
+
+    started_at = time.monotonic()
+    with caplog.at_level(logging.WARNING, logger="mev_inspect.arbitrages"):
+        arbitrages = get_arbitrages(swaps)
+    elapsed_seconds = time.monotonic() - started_at
+
+    assert elapsed_seconds < 5
+    assert arbitrages == []
+    assert "0xdense" in caplog.text
+    assert "72 swaps" in caplog.text
+
+
+def create_pool_swap(
+    contract_address: str,
+    token_in_address: str,
+    token_out_address: str,
+    token_in_amount: int = 1,
+    from_address: str = "0xpool_user",
+    to_address: str = "0xpool_user",
+) -> Swap:
+    return Swap(
+        abi_name=UNISWAP_V3_POOL_ABI_NAME,
+        transaction_hash="0xfake",
+        transaction_position=0,
+        protocol=Protocol.uniswap_v2,
+        block_number=0,
+        trace_address=[],
+        contract_address=contract_address,
+        from_address=from_address,
+        to_address=to_address,
+        token_in_address=token_in_address,
+        token_in_amount=token_in_amount,
+        token_out_address=token_out_address,
+        token_out_amount=1,
+    )
 
 
 def _assert_route_tokens_equal(

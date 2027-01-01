@@ -1,3 +1,4 @@
+import logging
 from itertools import groupby
 from typing import List, Optional, Tuple
 
@@ -5,7 +6,14 @@ from mev_inspect.schemas.arbitrages import Arbitrage
 from mev_inspect.schemas.swaps import Swap
 from mev_inspect.utils import equal_within_percent
 
+logger = logging.getLogger(__name__)
+
 MAX_TOKEN_AMOUNT_PERCENT_DIFFERENCE = 0.01
+# Case II routes spend two swaps per pool, so a 4-pool cycle is 8 swaps. Real arbitrages fit.
+# shortcut: an unbounded route search is factorial in swap count; upgrade to a node-visit budget if real routes exceed 8 hops.
+MAX_ARBITRAGE_ROUTE_LENGTH = 8
+# shortcut: transactions above this count are skipped, not searched; this skips aggregator batches, and a node-visit budget would keep them.
+MAX_SWAPS_PER_TRANSACTION = 64
 
 
 def get_arbitrages(swaps: List[Swap]) -> List[Arbitrage]:
@@ -42,6 +50,15 @@ def _get_arbitrages_from_swaps(swaps: List[Swap]) -> List[Arbitrage]:
     happen in valid order.
     """
 
+    if len(swaps) > MAX_SWAPS_PER_TRANSACTION:
+        logger.warning(
+            "Skipping arbitrage search for transaction %s: %d swaps exceeds the limit of %d",
+            swaps[0].transaction_hash,
+            len(swaps),
+            MAX_SWAPS_PER_TRANSACTION,
+        )
+        return []
+
     all_arbitrages = []
 
     start_ends = _get_all_start_end_swaps(swaps)
@@ -50,7 +67,7 @@ def _get_arbitrages_from_swaps(swaps: List[Swap]) -> List[Arbitrage]:
 
     used_swaps: List[Swap] = []
 
-    for (start, ends) in start_ends:
+    for start, ends in start_ends:
         if start in used_swaps:
             continue
 
@@ -95,7 +112,7 @@ def _get_shortest_route(
     start_swap: Swap,
     end_swaps: List[Swap],
     all_swaps: List[Swap],
-    max_route_length: Optional[int] = None,
+    max_route_length: Optional[int] = MAX_ARBITRAGE_ROUTE_LENGTH,
 ) -> Optional[List[Swap]]:
     if len(end_swaps) == 0:
         return None
