@@ -258,8 +258,8 @@ def test_route_search_is_bounded_by_default_max_route_length():
 
 
 def test_get_arbitrages_returns_quickly_on_dense_swap_graph(caplog):
-    # The start swap can never close: its end's amount never matches. Without a bound the
-    # route search tries every ordering of the 70 middle swaps and never returns.
+    # The start swap can never close: its end's amount never matches. Depth 8 alone still
+    # leaves 60^6 orderings of the middle swaps; the step budget is what makes this return.
     start_swap = create_pool_swap(
         "0xpool_start", "0xx", "0xt", from_address="0xbot", to_address="0xpool_user"
     )
@@ -272,7 +272,7 @@ def test_get_arbitrages_returns_quickly_on_dense_swap_graph(caplog):
         to_address="0xbot",
     )
     middle_swaps = [
-        create_pool_swap(f"0xpool_{index}", "0xt", "0xt") for index in range(70)
+        create_pool_swap(f"0xpool_{index}", "0xt", "0xt") for index in range(60)
     ]
     swaps = [start_swap, unreachable_end_swap] + middle_swaps
     for swap in swaps:
@@ -286,7 +286,8 @@ def test_get_arbitrages_returns_quickly_on_dense_swap_graph(caplog):
     assert elapsed_seconds < 5
     assert arbitrages == []
     assert "0xdense" in caplog.text
-    assert "72 swaps" in caplog.text
+    assert "62 swaps" in caplog.text
+    assert "may be incomplete" in caplog.text
 
 
 def create_pool_swap(

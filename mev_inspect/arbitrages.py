@@ -12,8 +12,10 @@ MAX_TOKEN_AMOUNT_PERCENT_DIFFERENCE = 0.01
 # Case II routes spend two swaps per pool, so a 4-pool cycle is 8 swaps. Real arbitrages fit.
 # shortcut: an unbounded route search is factorial in swap count; upgrade to a node-visit budget if real routes exceed 8 hops.
 MAX_ARBITRAGE_ROUTE_LENGTH = 8
-# shortcut: transactions above this count are skipped, not searched; this skips aggregator batches, and a node-visit budget would keep them.
-MAX_SWAPS_PER_TRANSACTION = 64
+# Route-search calls allowed per transaction. Depth alone still leaves n^depth paths on a
+# dense transaction; this bounds the real work. When it runs out, the search keeps any routes
+# already found and logs a warning naming the transaction.
+MAX_ROUTE_SEARCH_STEPS = 20_000
 
 
 def get_arbitrages(swaps: List[Swap]) -> List[Arbitrage]:
@@ -50,15 +52,6 @@ def _get_arbitrages_from_swaps(swaps: List[Swap]) -> List[Arbitrage]:
     happen in valid order.
     """
 
-    if len(swaps) > MAX_SWAPS_PER_TRANSACTION:
-        logger.warning(
-            "Skipping arbitrage search for transaction %s: %d swaps exceeds the limit of %d",
-            swaps[0].transaction_hash,
-            len(swaps),
-            MAX_SWAPS_PER_TRANSACTION,
-        )
-        return []
-
     all_arbitrages = []
 
     start_ends = _get_all_start_end_swaps(swaps)
@@ -66,13 +59,14 @@ def _get_arbitrages_from_swaps(swaps: List[Swap]) -> List[Arbitrage]:
         return []
 
     used_swaps: List[Swap] = []
+    budget = [MAX_ROUTE_SEARCH_STEPS]
 
     for start, ends in start_ends:
         if start in used_swaps:
             continue
 
         unused_ends = [end for end in ends if end not in used_swaps]
-        route = _get_shortest_route(start, unused_ends, swaps)
+        route = _get_shortest_route(start, unused_ends, swaps, budget=budget)
 
         if route is not None:
             start_amount = route[0].token_in_amount
@@ -98,6 +92,14 @@ def _get_arbitrages_from_swaps(swaps: List[Swap]) -> List[Arbitrage]:
             all_arbitrages.append(arb)
             used_swaps.extend(route)
 
+    if budget[0] <= 0:
+        logger.warning(
+            "Arbitrage search for transaction %s stopped after %d steps (%d swaps); results may be incomplete",
+            swaps[0].transaction_hash,
+            MAX_ROUTE_SEARCH_STEPS,
+            len(swaps),
+        )
+
     if len(all_arbitrages) == 1:
         return all_arbitrages
     else:
@@ -113,7 +115,14 @@ def _get_shortest_route(
     end_swaps: List[Swap],
     all_swaps: List[Swap],
     max_route_length: Optional[int] = MAX_ARBITRAGE_ROUTE_LENGTH,
+    budget: Optional[List[int]] = None,
 ) -> Optional[List[Swap]]:
+    # budget is a one-item list shared across the recursion: the steps left for this transaction.
+    if budget is not None:
+        if budget[0] <= 0:
+            return None
+        budget[0] -= 1
+
     if len(end_swaps) == 0:
         return None
 
@@ -146,6 +155,7 @@ def _get_shortest_route(
                 end_swaps,
                 other_swaps,
                 max_route_length=max_remaining_route_length,
+                budget=budget,
             )
 
             if shortest_from_next is not None and (
