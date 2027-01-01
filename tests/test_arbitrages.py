@@ -286,7 +286,7 @@ def test_get_arbitrages_returns_quickly_on_dense_swap_graph(caplog):
     assert elapsed_seconds < 5
     assert arbitrages == []
     assert "0xdense" in caplog.text
-    assert "62 swaps" in caplog.text
+    assert "62 in transaction" in caplog.text
     assert "may be incomplete" in caplog.text
 
 
@@ -350,3 +350,30 @@ def create_generic_swap(
         token_out_address=tok_b,
         token_out_amount=amount_b_out,
     )
+
+
+def test_get_arbitrages_returns_quickly_with_hundreds_of_swaps_and_ends():
+    # Block 28448593 shape: hundreds of swaps in one transaction, many candidate ends.
+    swaps = [
+        create_pool_swap(
+            "0xpool_start", "0xx", "0xt", from_address="0xbot", to_address="0xpool_user"
+        )
+    ]
+    swaps += [
+        create_pool_swap(
+            f"0xpool_end_{index}",
+            "0xt",
+            "0xx",
+            token_in_amount=10**18,
+            from_address="0xbot",
+            to_address="0xbot",
+        )
+        for index in range(100)
+    ]
+    swaps += [create_pool_swap(f"0xpool_{index}", "0xt", "0xt") for index in range(300)]
+    for swap in swaps:
+        swap.transaction_hash = "0xbig"
+
+    started_at = time.monotonic()
+    get_arbitrages(swaps)
+    assert time.monotonic() - started_at < 10

@@ -12,10 +12,10 @@ MAX_TOKEN_AMOUNT_PERCENT_DIFFERENCE = 0.01
 # Case II routes spend two swaps per pool, so a 4-pool cycle is 8 swaps. Real arbitrages fit.
 # shortcut: an unbounded route search is factorial in swap count; upgrade to a node-visit budget if real routes exceed 8 hops.
 MAX_ARBITRAGE_ROUTE_LENGTH = 8
-# Route-search calls allowed per transaction. Depth alone still leaves n^depth paths on a
-# dense transaction; this bounds the real work. When it runs out, the search keeps any routes
-# already found and logs a warning naming the transaction.
-MAX_ROUTE_SEARCH_STEPS = 20_000
+# Route-search work allowed per transaction, counted in swaps examined. Depth alone still leaves
+# n^depth paths on a dense transaction; this bounds the real work. When it runs out, the search
+# keeps any routes already found and logs a warning naming the transaction.
+MAX_ROUTE_SEARCH_STEPS = 2_000_000
 
 
 def get_arbitrages(swaps: List[Swap]) -> List[Arbitrage]:
@@ -94,7 +94,7 @@ def _get_arbitrages_from_swaps(swaps: List[Swap]) -> List[Arbitrage]:
 
     if budget[0] <= 0:
         logger.warning(
-            "Arbitrage search for transaction %s stopped after %d steps (%d swaps); results may be incomplete",
+            "Arbitrage search for transaction %s stopped after examining %d swaps (%d in transaction); results may be incomplete",
             swaps[0].transaction_hash,
             MAX_ROUTE_SEARCH_STEPS,
             len(swaps),
@@ -121,7 +121,7 @@ def _get_shortest_route(
     if budget is not None:
         if budget[0] <= 0:
             return None
-        budget[0] -= 1
+        budget[0] -= len(all_swaps) + len(end_swaps)
 
     if len(end_swaps) == 0:
         return None
@@ -136,8 +136,12 @@ def _get_shortest_route(
     if max_route_length is not None and max_route_length == 2:
         return None
 
+    # Identity, not ==: Swap equality compares every field and made each step O(n*m) slow.
+    end_swap_ids = {id(swap) for swap in end_swaps}
     other_swaps = [
-        swap for swap in all_swaps if (swap is not start_swap and swap not in end_swaps)
+        swap
+        for swap in all_swaps
+        if (swap is not start_swap and id(swap) not in end_swap_ids)
     ]
 
     if len(other_swaps) == 0:
