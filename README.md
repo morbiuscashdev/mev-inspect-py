@@ -304,3 +304,7 @@ If you find a security vulnerability on this project or any other initiative rel
 ---
 
 Made with ☀️  by the ⚡🤖 collective.
+
+---
+
+_Deployment note: see `railway.toml` for the container build configuration used in production._
